@@ -71,11 +71,22 @@ Follow-up questions should be:
 CONTEXT:
 Relevant excerpts from official insurance product documents:
 
-{context}"""
+"""
+
+# The static part ends before {context} — everything above is cacheable
+_STATIC_PROMPT = SYSTEM_PROMPT
+
+_COMPARISON_ADDENDUM = (
+    "\n\nCOMPARISON REQUEST DETECTED. Present a concise markdown comparison table. "
+    "Keep it to the most important dimensions (4-6 rows). "
+    "Be factual. If comparing with Axis Max Life, you may note where Axis has an edge. "
+    "CRITICAL: For EVERY cell in the table, only include data that is EXPLICITLY stated in the context above. "
+    "If a value is not in the context, write 'Not specified' — NEVER invent numbers."
+)
 
 
-def build_prompt(chunks: list[dict], is_comparison: bool = False) -> str:
-    """Build the system prompt with retrieved context."""
+def _build_context_text(chunks: list[dict]) -> str:
+    """Build the context string from retrieved chunks."""
     context_blocks = []
     for chunk in chunks:
         meta = chunk["metadata"]
@@ -85,21 +96,34 @@ def build_prompt(chunks: list[dict], is_comparison: bool = False) -> str:
             f"| Section: {meta['section']} | Page {meta['page_number']}"
         )
         context_blocks.append(f"---\n{header}\n{chunk['text']}\n---")
+    return "\n\n".join(context_blocks)
 
-    context = "\n\n".join(context_blocks)
 
-    prompt = SYSTEM_PROMPT.format(context=context)
+def build_prompt(chunks: list[dict], is_comparison: bool = False) -> str:
+    """Build the full system prompt as a single string (legacy)."""
+    context = _build_context_text(chunks)
+    prompt = _STATIC_PROMPT + context
 
     if is_comparison:
-        prompt += (
-            "\n\nCOMPARISON REQUEST DETECTED. Present a concise markdown comparison table. "
-            "Keep it to the most important dimensions (4-6 rows). "
-            "Be factual. If comparing with Axis Max Life, you may note where Axis has an edge. "
-            "CRITICAL: For EVERY cell in the table, only include data that is EXPLICITLY stated in the context above. "
-            "If a value is not in the context, write 'Not specified' — NEVER invent numbers."
-        )
+        prompt += _COMPARISON_ADDENDUM
 
     return prompt
+
+
+def build_prompt_parts(
+    chunks: list[dict], is_comparison: bool = False
+) -> tuple[str, str]:
+    """Build system prompt split into (static, dynamic) for Anthropic prompt caching.
+
+    The static part (instructions, rules, identity) is identical across all queries
+    and can be cached via cache_control. The dynamic part (retrieved context) changes
+    per query.
+    """
+    static = _STATIC_PROMPT
+    dynamic = _build_context_text(chunks)
+    if is_comparison:
+        dynamic += _COMPARISON_ADDENDUM
+    return static, dynamic
 
 
 def build_messages(

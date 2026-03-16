@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
 
 from app.api.schemas import ChatRequest, ChatResponse, SourceReference
-from app.rag.chain import chat, chat_stream
+from app.rag.chain import chat, chat_stream, cache
 from app.config import CHROMADB_PATH, COLLECTION_NAME, SARVAM_API_KEY
 
 router = APIRouter()
@@ -153,6 +153,19 @@ async def get_products():
         return json_mod.load(f)
 
 
+@router.post("/cache/clear")
+async def clear_cache():
+    """Clear the response cache. Call after re-ingestion or product updates."""
+    cache.invalidate_all()
+    return {"status": "ok", "message": "Response cache cleared"}
+
+
+@router.get("/cache/stats")
+async def cache_stats():
+    """Return response cache statistics."""
+    return cache.stats()
+
+
 @router.get("/health")
 async def health_check():
     """Check backend and ChromaDB status."""
@@ -166,8 +179,11 @@ async def health_check():
         chunk_count = 0
         db_status = f"error: {str(e)}"
 
+    cache_info = cache.stats()
+
     return {
         "status": "running",
         "chromadb": db_status,
         "chunk_count": chunk_count,
+        "cache": cache_info,
     }
